@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>pwned?</title>
+<style>
+  :root {
+    --bg: #fbfbfa; --fg: #1a1a19; --dim: #6b6b68; --line: #e0e0dc;
+    --card: #fff; --ok: #1a7f4b; --bad: #b3261e; --accent: #2c5aa0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17171a; --fg: #e8e8e6; --dim: #96968f; --line: #2e2e33;
+      --card: #1f1f23; --ok: #4ec27f; --bad: #f2705f; --accent: #7aa5e8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 3rem 1.25rem; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; justify-content: center;
+  }
+  main { width: 100%; max-width: 30rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 1.5rem; letter-spacing: -.01em; }
+  form { display: flex; gap: .5rem; }
+  input {
+    flex: 1; min-width: 0; padding: .7rem .85rem; font-size: 1rem;
+    font-family: inherit; color: var(--fg); background: var(--card);
+    border: 1px solid var(--line); border-radius: 7px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    padding: .7rem 1.1rem; font-size: 1rem; font-family: inherit; font-weight: 500;
+    color: var(--bg); background: var(--fg); border: 0; border-radius: 7px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  .toggle {
+    background: none; color: var(--dim); border: 1px solid var(--line);
+    padding: .7rem .8rem; font-size: .85rem;
+  }
+  #out:not(:empty) { margin-top: 1.25rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-left: 3px solid var(--tone, var(--line));
+    border-radius: 7px; padding: .9rem 1.1rem;
+  }
+  .verdict { font-size: 1.05rem; font-weight: 600; color: var(--tone); }
+  .detail {
+    color: var(--dim); font-size: .78rem; margin-top: .3rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  footer {
+    margin-top: 2.5rem; color: var(--dim); font-size: .78rem; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Has your password leaked?</h1>
+
+  <form id="f" autocomplete="off">
+    <input id="p" type="password" placeholder="type a password" autocomplete="off"
+           autocapitalize="off" autocorrect="off" spellcheck="false" required>
+    <button type="button" class="toggle" id="reveal" aria-label="Show password">show</button>
+    <button type="submit" id="go">check</button>
+  </form>
+
+  <div id="out"></div>
+
+  <footer>
+    Hashed in your browser — the password itself never leaves.
+    <span id="corpus"></span>
+  </footer>
+</main>
+
+<script>
+// SHA-1, because a password checker that cannot hash is not a password checker.
+//
+// crypto.subtle is used when it exists, but it only exists in a secure context
+// — HTTPS or localhost. On https://pwned.cfandango.uk it is there; on the
+// http://<node>:8080 route it is not, and that route exists precisely for when
+// DNS or the certificate is the thing that is broken. Falling back to the
+// server would mean sending it the plaintext password. Hence the
+// implementation below: 40 lines to keep the promise in the footer true on
+// both routes.
+function sha1Bytes(bytes) {
+  const len = bytes.length;
+  const total = 64 * Math.ceil((len + 9) / 64);
+  const buf = new Uint8Array(total);
+  buf.set(bytes);
+  buf[len] = 0x80;                                  // the mandatory 1 bit
+  const dv = new DataView(buf.buffer);
+  const bits = len * 8;
+  dv.setUint32(total - 8, Math.floor(bits / 4294967296));
+  dv.setUint32(total - 4, bits >>> 0);
+
+  let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE,
+      h3 = 0x10325476, h4 = 0xC3D2E1F0;
+  const w = new Uint32Array(80);
+
+  for (let block = 0; block < total; block += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(block + i * 4);
+    for (let i = 16; i < 80; i++) {
+      const n = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16];
+      w[i] = (n << 1) | (n >>> 31);
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f, k;
+      if (i < 20)      { f = (b & c) | (~b & d);          k = 0x5A827999; }
+      else if (i < 40) { f = b ^ c ^ d;                   k = 0x6ED9EBA1; }
+      else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+      else             { f = b ^ c ^ d;                   k = 0xCA62C1D6; }
+      const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0;
+      e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4].map(x => x.toString(16).padStart(8, "0"))
+                             .join("").toUpperCase();
+}
+
+async function sha1(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (window.crypto && crypto.subtle) {
+    const digest = await crypto.subtle.digest("SHA-1", bytes);
+    return [...new Uint8Array(digest)]
+      .map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  }
+  return sha1Bytes(bytes);
+}
+
+const out = document.getElementById("out");
+const field = document.getElementById("p");
+const go = document.getElementById("go");
+
+function show(tone, verdict, detail) {
+  out.innerHTML =
+    `<div class="card" style="--tone: var(--${tone})">
+       <div class="verdict">${verdict}</div>
+       <div class="detail">${detail}</div>
+     </div>`;
+}
+
+const group = n => n.toLocaleString("en-GB");
+// Sub-millisecond lookups are normal here, and "0 ms" reads like a bug.
+const fmt = n => n < 10 ? n.toFixed(1) : Math.round(n).toString();
+
+document.getElementById("reveal").addEventListener("click", e => {
+  const hidden = field.type === "password";
+  field.type = hidden ? "text" : "password";
+  e.target.textContent = hidden ? "hide" : "show";
+  field.focus();
+});
+
+document.getElementById("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const password = field.value;
+  if (!password) return;
+
+  go.disabled = true;
+  out.innerHTML = '<div class="card"><div class="detail">checking…</div></div>';
+
+  try {
+    // The whole hash, not the five-character prefix the k-anonymity scheme
+    // uses. This is a private network, over TLS, on our own hardware — see the
+    // note on /check/ in main.py. /range/ is still there for anyone who wants
+    // the other trade.
+    const digest = await sha1(password);
+
+    const sent = performance.now();
+    const response = await fetch(`/check/${digest}`);
+    if (!response.ok) throw new Error(`the server said ${response.status}`);
+    const { count, ms } = await response.json();
+    const roundTrip = performance.now() - sent;
+
+    // Two numbers because they answer different questions: `ms` is how long
+    // the database actually took, `roundTrip` includes getting there and back.
+    // Showing only the first would flatter it.
+    const timing = `found in ${fmt(ms)} ms · ${fmt(roundTrip)} ms round trip`;
+
+    if (count > 0) {
+      show("bad", `Seen ${group(count)} times`, timing);
+    } else {
+      show("ok", "Not found", timing);
+    }
+  } catch (err) {
+    show("bad", "Couldn't check that", String(err.message || err));
+  } finally {
+    go.disabled = false;
+  }
+});
+
+// Corpus size in the footer, so a half-loaded database is visible rather than
+// quietly answering "not found" for everything it has not got yet.
+fetch("/stats").then(r => r.json()).then(s => {
+  const el = document.getElementById("corpus");
+  el.textContent = s.complete
+    ? `${group(s.hashes)} leaked passwords.`
+    : `${group(s.hashes)} so far — still loading.`;
+}).catch(() => {});
+</script>
+</body>
+</html>

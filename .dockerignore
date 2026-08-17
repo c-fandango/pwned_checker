@@ -1,0 +1,17 @@
+# The image is `COPY app ./app` plus requirements, and it is cross-built under
+# QEMU and pulled over the LAN onto a Pi — so anything that sneaks into the
+# context is paid for twice.
+#
+# __pycache__ is the one that actually happens: running the app locally to test
+# leaves app/__pycache__/*.pyc in the tree, and without this it is baked into
+# the image, built for the wrong architecture.
+# NOTE THE `**/`. These patterns are anchored at the context root, unlike
+# .gitignore — a bare `__pycache__/` matches only one at the top level and
+# sails straight past app/__pycache__, which is the only one that exists.
+**/__pycache__
+**/*.py[cod]
+
+.git/
+db/
+loader/
+*.md

@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+
+# The corpus itself is never in git: 1,048,576 files and 75.7 GB, all of it
+# re-fetchable with loader/download.sh. See the README.
+pwnedpasswords/
+*.txt
